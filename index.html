@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebAuthn largeBlob Demo</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f0f13;
+      color: #e2e2e8;
+      margin: 0;
+      padding: 2rem;
+      min-height: 100vh;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      font-weight: 600;
+      color: #fff;
+      margin: 0 0 0.25rem;
+    }
+
+    .subtitle {
+      font-size: 0.85rem;
+      color: #888;
+      margin: 0 0 2rem;
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .card {
+      background: #1a1a22;
+      border: 1px solid #2e2e3e;
+      border-radius: 10px;
+      padding: 1.25rem;
+    }
+
+    .card h2 {
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #888;
+      margin: 0 0 0.5rem;
+    }
+
+    .card p {
+      font-size: 0.82rem;
+      color: #aaa;
+      margin: 0 0 1rem;
+      line-height: 1.5;
+    }
+
+    textarea {
+      width: 100%;
+      background: #0f0f13;
+      border: 1px solid #2e2e3e;
+      border-radius: 6px;
+      color: #e2e2e8;
+      font-family: inherit;
+      font-size: 0.85rem;
+      padding: 0.6rem 0.75rem;
+      resize: vertical;
+      min-height: 80px;
+      margin-bottom: 0.75rem;
+      outline: none;
+    }
+
+    textarea:focus { border-color: #5b6af0; }
+
+    button {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      background: #5b6af0;
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.55rem 1.1rem;
+      font-size: 0.85rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+
+    button:hover { background: #4a59df; }
+    button:disabled { background: #2e2e3e; color: #666; cursor: not-allowed; }
+
+    .btn-danger { background: #c0392b; }
+    .btn-danger:hover { background: #a93226; }
+
+    .log {
+      background: #0c0c10;
+      border: 1px solid #2e2e3e;
+      border-radius: 10px;
+      padding: 1rem 1.25rem;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.78rem;
+      line-height: 1.7;
+      min-height: 120px;
+      max-height: 320px;
+      overflow-y: auto;
+    }
+
+    .log-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #555;
+      margin-bottom: 0.5rem;
+    }
+
+    .entry { display: flex; gap: 0.75rem; }
+    .entry .ts { color: #444; flex-shrink: 0; }
+    .entry.ok .msg { color: #4caf82; }
+    .entry.err .msg { color: #e06c75; }
+    .entry.info .msg { color: #61afef; }
+    .entry.warn .msg { color: #e5c07b; }
+
+    .badge {
+      display: inline-block;
+      font-size: 0.7rem;
+      padding: 0.1rem 0.5rem;
+      border-radius: 99px;
+      font-weight: 600;
+    }
+    .badge-green { background: #1a3a2a; color: #4caf82; }
+    .badge-red   { background: #3a1a1a; color: #e06c75; }
+    .badge-blue  { background: #1a2a3a; color: #61afef; }
+
+    #credStatus {
+      font-size: 0.78rem;
+      margin-top: 0.75rem;
+      color: #888;
+    }
+    #credStatus span { color: #e2e2e8; font-family: monospace; }
+  </style>
+</head>
+<body>
+
+<h1>WebAuthn <code>largeBlob</code> Extension Demo</h1>
+<p class="subtitle">
+  Register a passkey, write arbitrary data into it, then read it back — all in the browser.
+</p>
+
+<div class="steps">
+
+  <!-- Step 1: Register -->
+  <div class="card">
+    <h2>Step 1 — Register</h2>
+    <p>Create a new passkey and request <code>largeBlob</code> support from the authenticator.</p>
+    <button id="btnRegister">Register passkey</button>
+    <div id="credStatus">No credential stored.</div>
+  </div>
+
+  <!-- Step 2: Write -->
+  <div class="card">
+    <h2>Step 2 — Write</h2>
+    <p>Authenticate with the passkey and write the text below into its <code>largeBlob</code> slot.</p>
+    <textarea id="blobInput" placeholder="Type something to store…">Hello from largeBlob!</textarea>
+    <button id="btnWrite">Write blob</button>
+  </div>
+
+  <!-- Step 3: Read -->
+  <div class="card">
+    <h2>Step 3 — Read</h2>
+    <p>Authenticate again and retrieve the data stored in the passkey's <code>largeBlob</code> slot.</p>
+    <button id="btnRead">Read blob</button>
+  </div>
+
+</div>
+
+<!-- Log output -->
+<div class="log-label">Output</div>
+<div class="log" id="log"><div style="color:#444">— waiting for actions —</div></div>
+
+<script>
+// ── helpers ────────────────────────────────────────────────────────────────
+
+const log = (() => {
+  const el = document.getElementById('log');
+  let first = true;
+  return (msg, level = 'info') => {
+    if (first) { el.innerHTML = ''; first = false; }
+    const ts = new Date().toLocaleTimeString('en-US', { hour12: false });
+    const div = document.createElement('div');
+    div.className = `entry ${level}`;
+    div.innerHTML = `<span class="ts">${ts}</span><span class="msg">${msg}</span>`;
+    el.appendChild(div);
+    el.scrollTop = el.scrollHeight;
+  };
+})();
+
+function toBase64url(buf) {
+  return btoa(String.fromCharCode(...new Uint8Array(buf)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+}
+
+function fromBase64url(str) {
+  const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64);
+  return Uint8Array.from(bin, c => c.charCodeAt(0)).buffer;
+}
+
+function randomBytes(n) {
+  return crypto.getRandomValues(new Uint8Array(n)).buffer;
+}
+
+const RP_ID   = location.hostname || 'localhost';
+const RP_NAME = 'largeBlob Demo';
+const USER_ID = new TextEncoder().encode('demo-user-001').buffer;
+
+// ── credential storage (localStorage) ─────────────────────────────────────
+
+function saveCredential(id) {
+  localStorage.setItem('webauthn_cred_id', toBase64url(id));
+  updateCredStatus(id);
+}
+
+function loadCredentialId() {
+  const raw = localStorage.getItem('webauthn_cred_id');
+  return raw ? fromBase64url(raw) : null;
+}
+
+function updateCredStatus(rawId) {
+  const el = document.getElementById('credStatus');
+  if (rawId) {
+    const short = toBase64url(rawId).slice(0, 16) + '…';
+    el.innerHTML = `Stored credential: <span title="${toBase64url(rawId)}">${short}</span>
+      <button class="btn-danger" style="padding:0.2rem 0.6rem;font-size:0.72rem;margin-left:0.5rem" onclick="clearCred()">Clear</button>`;
+  } else {
+    el.textContent = 'No credential stored.';
+  }
+}
+
+function clearCred() {
+  localStorage.removeItem('webauthn_cred_id');
+  updateCredStatus(null);
+  log('Credential cleared from localStorage.', 'warn');
+}
+
+// ── Step 1: Register ───────────────────────────────────────────────────────
+
+document.getElementById('btnRegister').addEventListener('click', async () => {
+  log('Starting registration…');
+  try {
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        challenge: randomBytes(32),
+        rp: { id: RP_ID, name: RP_NAME },
+        user: {
+          id: USER_ID,
+          name: 'demo@example.com',
+          displayName: 'Demo User',
+        },
+        pubKeyCredParams: [
+          { type: 'public-key', alg: -7  },  // ES256
+          { type: 'public-key', alg: -257 }, // RS256
+        ],
+        authenticatorSelection: {
+          residentKey: 'required',        // largeBlob requires discoverable creds
+          userVerification: 'preferred',
+        },
+        extensions: {
+          largeBlob: { support: 'preferred' },
+        },
+      },
+    });
+
+    const ext = cred.getClientExtensionResults();
+    const supported = ext?.largeBlob?.supported;
+
+    log(`Credential created. ID: <span style="opacity:.6">${toBase64url(cred.rawId).slice(0,20)}…</span>`, 'ok');
+
+    if (supported === true) {
+      log('largeBlob extension: <span class="badge badge-green">SUPPORTED</span>', 'ok');
+    } else if (supported === false) {
+      log('largeBlob extension: <span class="badge badge-red">NOT SUPPORTED</span> by this authenticator.', 'warn');
+    } else {
+      log('largeBlob extension: <span class="badge badge-blue">unknown</span> (extension result absent).', 'warn');
+    }
+
+    saveCredential(cred.rawId);
+  } catch (err) {
+    log(`Registration failed: ${err.message}`, 'err');
+    console.error(err);
+  }
+});
+
+// ── Step 2: Write ──────────────────────────────────────────────────────────
+
+document.getElementById('btnWrite').addEventListener('click', async () => {
+  const credId = loadCredentialId();
+  if (!credId) { log('No credential found — register first.', 'err'); return; }
+
+  const text = document.getElementById('blobInput').value;
+  if (!text) { log('Blob input is empty.', 'warn'); return; }
+
+  const data = new TextEncoder().encode(text).buffer;
+  log(`Writing ${data.byteLength} bytes to largeBlob…`);
+
+  try {
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: randomBytes(32),
+        rpId: RP_ID,
+        allowCredentials: [{ type: 'public-key', id: credId }],
+        userVerification: 'preferred',
+        extensions: {
+          largeBlob: { write: data },
+        },
+      },
+    });
+
+    const ext = assertion.getClientExtensionResults();
+    const written = ext?.largeBlob?.written;
+
+    if (written === true) {
+      log(`largeBlob write: <span class="badge badge-green">SUCCESS</span> — ${data.byteLength} bytes stored.`, 'ok');
+    } else {
+      log(`largeBlob write: <span class="badge badge-red">FAILED</span> — written=${written}. Authenticator may not support largeBlob.`, 'err');
+    }
+  } catch (err) {
+    log(`Write failed: ${err.message}`, 'err');
+    console.error(err);
+  }
+});
+
+// ── Step 3: Read ───────────────────────────────────────────────────────────
+
+document.getElementById('btnRead').addEventListener('click', async () => {
+  const credId = loadCredentialId();
+  if (!credId) { log('No credential found — register first.', 'err'); return; }
+
+  log('Reading largeBlob…');
+
+  try {
+    const assertion = await navigator.credentials.get({
+      publicKey: {
+        challenge: randomBytes(32),
+        rpId: RP_ID,
+        allowCredentials: [{ type: 'public-key', id: credId }],
+        userVerification: 'preferred',
+        extensions: {
+          largeBlob: { read: true },
+        },
+      },
+    });
+
+    const ext = assertion.getClientExtensionResults();
+    const blob = ext?.largeBlob?.blob;
+
+    if (blob instanceof ArrayBuffer && blob.byteLength > 0) {
+      const text = new TextDecoder().decode(blob);
+      log(`largeBlob read: <span class="badge badge-green">SUCCESS</span> — ${blob.byteLength} bytes`, 'ok');
+      log(`&nbsp;&nbsp;→ <span style="color:#e2e2e8">${escapeHtml(text)}</span>`, 'ok');
+    } else if (blob instanceof ArrayBuffer && blob.byteLength === 0) {
+      log('largeBlob read: blob is empty (nothing written yet?).', 'warn');
+    } else {
+      log(`largeBlob read: <span class="badge badge-red">NO DATA</span> — blob=${JSON.stringify(blob)}. Authenticator may not support largeBlob.`, 'err');
+    }
+  } catch (err) {
+    log(`Read failed: ${err.message}`, 'err');
+    console.error(err);
+  }
+});
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ── init ───────────────────────────────────────────────────────────────────
+
+updateCredStatus(loadCredentialId());
+
+if (!window.PublicKeyCredential) {
+  log('WebAuthn (PublicKeyCredential) is not available in this browser.', 'err');
+}
+</script>
+
+</body>
+</html>
